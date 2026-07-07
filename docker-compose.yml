@@ -1,0 +1,100 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: zepto
+      POSTGRES_USER: postgres
+      # Uses the variable from .env, defaults to 'zepto' if not set
+      POSTGRES_PASSWORD: ${DB_PASS:-zepto}
+    ports:
+      - 5432:5432
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - 6379:6379
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.0
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.0
+    depends_on:
+      - zookeeper
+    ports:
+      - 9092:9092
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+
+  backend-1:
+    build: ./backend
+    depends_on:
+      - postgres
+      - redis
+      - kafka
+    environment:
+      DB_HOST: postgres
+      DB_USER: postgres
+      # Pulls secret from .env, falls back to 'zepto'
+      DB_PASS: ${DB_PASS:-zepto}
+      REDIS_HOST: redis
+      KAFKA_BOOTSTRAP: kafka:29092
+    ports:
+      - 8080:8080
+
+  backend-2:
+    build: ./backend
+    depends_on:
+      - postgres
+      - redis
+      - kafka
+    environment:
+      DB_HOST: postgres
+      DB_USER: postgres
+      # Pulls secret from .env, falls back to 'zepto'
+      DB_PASS: ${DB_PASS:-zepto}
+      REDIS_HOST: redis
+      KAFKA_BOOTSTRAP: kafka:29092
+    ports:
+      - 8081:8080
+
+  nginx-lb:
+    image: nginx:alpine
+    depends_on:
+      - backend-1
+      - backend-2
+    volumes:
+      - ./nginx-lb.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - 8090:80
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      - nginx-lb
+    ports:
+      - 3000:80
+
+volumes:
+  pgdata:
